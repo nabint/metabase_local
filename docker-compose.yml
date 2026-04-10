@@ -38,6 +38,12 @@ services:
       TZ: ${TZ}
       PYTHONUNBUFFERED: "1"
       LITELLM_LOG: WARNING
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      OLLAMA_API_BASE: ${OLLAMA_API_BASE}
+      OLLAMA_OPENAI_API_BASE: ${OLLAMA_OPENAI_API_BASE}
+      OLLAMA_MODEL: ${OLLAMA_MODEL}
+      LITELLM_OLLAMA_MODEL: openai/${OLLAMA_MODEL}
+      LITELLM_OLLAMA_API_KEY: ollama
     ports:
       - ${LITELLM_PORT}:4000
     volumes:
@@ -48,14 +54,18 @@ services:
       test:
         - CMD-SHELL
         - >
-          python -c "import sys, urllib.request;
+          python -c "import json, os, urllib.request;
+          master_key = os.environ['LITELLM_MASTER_KEY'];
+          ollama_api_base = os.environ['OLLAMA_API_BASE'];
+          ollama_model = os.environ['OLLAMA_MODEL'];
           req = urllib.request.Request(
           'http://127.0.0.1:4000/v1/models',
-          headers={'Authorization': 'Bearer ${LITELLM_MASTER_KEY}'}
+          headers={'Authorization': 'Bearer ' + master_key}
           );
           urllib.request.urlopen(req, timeout=5);
-          urllib.request.urlopen('${OLLAMA_API_BASE}/api/tags', timeout=5);
-          sys.exit(0)"
+          tags = json.load(urllib.request.urlopen(ollama_api_base + '/api/tags', timeout=5));
+          models = {model.get('name') for model in tags.get('models', [])};
+          assert ollama_model in models"
       interval: 15s
       timeout: 10s
       retries: 10

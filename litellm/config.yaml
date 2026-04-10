@@ -1,12 +1,22 @@
 model_list:
+  - model_name: claude-3-5-sonnet-latest
+    litellm_params: &local_qwen
+      model: os.environ/LITELLM_OLLAMA_MODEL
+      api_base: os.environ/OLLAMA_OPENAI_API_BASE
+      api_key: os.environ/LITELLM_OLLAMA_API_KEY
   - model_name: claude-3-5-sonnet-20240620
-    litellm_params:
-      model: ollama/llama3
-      api_base: http://host.docker.internal:11434
-  - model_name: claude-3-sonnet-20240229
-    litellm_params:
-      model: ollama/mistral
-      api_base: http://host.docker.internal:11434
+    litellm_params: *local_qwen
+  - model_name: claude-3-7-sonnet-latest
+    litellm_params: *local_qwen
+  - model_name: claude-3-7-sonnet-20250219
+    litellm_params: *local_qwen
+  - model_name: claude-3-opus-latest
+    litellm_params: *local_qwen
+  - model_name: claude-3-opus-20240229
+    litellm_params: *local_qwen
+
+litellm_settings:
+  drop_params: true
 
 general_settings:
-  master_key: sk-local
+  master_key: os.environ/LITELLM_MASTER_KEY

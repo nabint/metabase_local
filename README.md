@@ -1,6 +1,6 @@
 # Metabase Local AI
 
-Self-hosted Metabase wired to a LiteLLM proxy that forwards Anthropic-compatible model requests to Ollama on the Linux host.
+Self-hosted Metabase wired to a LiteLLM proxy that accepts Anthropic-style requests and serves them from a local Ollama `qwen2.5-coder:14b` model.
 
 ## Architecture
 
@@ -8,8 +8,8 @@ Self-hosted Metabase wired to a LiteLLM proxy that forwards Anthropic-compatible
 flowchart LR
     Browser["Browser / Analyst"] -->|http://localhost:3000| Metabase["Metabase"]
     Metabase -->|Anthropic-compatible API| LiteLLM["LiteLLM Proxy"]
-    LiteLLM -->|http://host.docker.internal:11434| Ollama["Ollama on Host"]
-    Ollama --> Models["Local Models<br/>llama3, mistral"]
+    LiteLLM -->|http://host.docker.internal:11434/v1| Ollama["Ollama on Host"]
+    Ollama --> Models["Local Model<br/>qwen2.5-coder:14b"]
     Metabase -->|Metadata DB| Postgres["Postgres 16"]
 ```
 
@@ -33,21 +33,22 @@ metabase-local-ai/
 ## What This Stack Does
 
 - Runs Metabase with a dedicated Postgres 16 metadata database.
-- Exposes LiteLLM on port `4000` with Anthropic-style model names that map to local Ollama models.
-- Reaches Ollama from containers through `host.docker.internal:11434` with `host-gateway` enabled for Linux Docker hosts.
+- Exposes LiteLLM on port `4000` with Anthropic-style model aliases that all map to a local `qwen2.5-coder:14b` backend.
+- Reaches Ollama from containers through `host.docker.internal:11434/v1`, using Ollama's OpenAI-compatible API to reduce request-shape incompatibilities.
 - Persists Postgres data and Metabase plugins with named Docker volumes.
-- Uses healthchecks and `restart: unless-stopped` on all long-running services.
+- Uses healthchecks and `restart: unless-stopped` on all long-running services, and fails startup early if Ollama or the expected local model is missing.
 
 ## Prerequisites
 
-- Linux host with Docker Engine and Docker Compose v2.
+- Docker Engine or Docker Desktop with Docker Compose v2.
 - Ollama installed and running on the host.
-- Local models pulled into Ollama:
+- The local model pulled into Ollama:
 
 ```bash
-ollama pull llama3
-ollama pull mistral
+ollama pull qwen2.5-coder:14b
 ```
+
+If you want a different local model, update `OLLAMA_MODEL`, `OLLAMA_HOST_API_BASE`, `OLLAMA_API_BASE`, and `OLLAMA_OPENAI_API_BASE` in `.env`.
 
 ## Startup Instructions
 
@@ -82,10 +83,17 @@ Metabase is configured with:
 - `MB_LLM_BASE_URL=http://litellm:4000`
 - `MB_LLM_API_KEY=sk-local`
 
-LiteLLM maps those model names as follows:
+LiteLLM exposes Anthropic-style aliases such as:
 
-- `claude-3-5-sonnet-20240620` -> `ollama/llama3`
-- `claude-3-sonnet-20240229` -> `ollama/mistral`
+- `claude-3-5-sonnet-latest`
+- `claude-3-7-sonnet-latest`
+- `claude-3-opus-latest`
+
+All of those aliases resolve to the same local backend model:
+
+- `openai/qwen2.5-coder:14b` via `http://host.docker.internal:11434/v1`
+
+LiteLLM is also configured with `drop_params: true`, which helps absorb Anthropic-only request fields that Ollama's OpenAI-compatible endpoint does not use.
 
 ## Curl Tests
 
@@ -104,7 +112,7 @@ curl -sS http://localhost:4000/v1/chat/completions \
   -H "Authorization: Bearer sk-local" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "claude-3-5-sonnet-20240620",
+    "model": "claude-3-5-sonnet-latest",
     "messages": [
       {
         "role": "user",
@@ -124,7 +132,7 @@ curl -sS http://localhost:4000/v1/messages \
   -H "anthropic-version: 2023-06-01" \
   -H "content-type: application/json" \
   -d '{
-    "model": "claude-3-5-sonnet-20240620",
+    "model": "claude-3-5-sonnet-latest",
     "max_tokens": 128,
     "messages": [
       {
@@ -146,10 +154,10 @@ curl -sS http://127.0.0.1:11434/api/tags
 ### LiteLLM stays unhealthy
 
 - Verify Ollama is running on the host: `curl http://127.0.0.1:11434/api/tags`
+- Confirm the expected model is installed on the host: `ollama list`
 - Confirm Docker can resolve the host gateway:
   `docker compose exec litellm getent hosts host.docker.internal`
-- Make sure both models exist in Ollama:
-  `ollama list`
+- If you changed the model or port, make sure `.env` stays consistent across `OLLAMA_MODEL`, `OLLAMA_HOST_API_BASE`, `OLLAMA_API_BASE`, and `OLLAMA_OPENAI_API_BASE`
 
 ### Metabase does not become healthy
 
@@ -162,12 +170,17 @@ curl -sS http://127.0.0.1:11434/api/tags
 
 ### Model not found errors
 
-- Pull the missing models again:
+- Pull the expected model again:
 
 ```bash
-ollama pull llama3
-ollama pull mistral
+ollama pull qwen2.5-coder:14b
 ```
+
+- If you intentionally want a different Ollama model, update `.env` before running `./scripts/start.sh`
+
+### Docker daemon is not running
+
+- Start Docker Desktop or the Docker daemon, then rerun `./scripts/start.sh`
 
 ### Metabase AI controls do not appear
 
