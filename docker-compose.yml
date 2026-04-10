@@ -1,0 +1,126 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ}
+      PGTZ: ${TZ}
+    volumes:
+      - metabase_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - metabase_local_ai
+    logging:
+      driver: local
+
+  litellm:
+    image: ${LITELLM_IMAGE}
+    restart: unless-stopped
+    init: true
+    command:
+      - --config
+      - /app/config.yaml
+      - --host
+      - 0.0.0.0
+      - --port
+      - "4000"
+    environment:
+      TZ: ${TZ}
+      PYTHONUNBUFFERED: "1"
+      LITELLM_LOG: WARNING
+    ports:
+      - ${LITELLM_PORT}:4000
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >
+          python -c "import sys, urllib.request;
+          req = urllib.request.Request(
+          'http://127.0.0.1:4000/v1/models',
+          headers={'Authorization': 'Bearer ${LITELLM_MASTER_KEY}'}
+          );
+          urllib.request.urlopen(req, timeout=5);
+          urllib.request.urlopen('${OLLAMA_API_BASE}/api/tags', timeout=5);
+          sys.exit(0)"
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks:
+      - metabase_local_ai
+    logging:
+      driver: local
+
+  metabase:
+    build:
+      context: ./metabase
+      dockerfile: Dockerfile
+      args:
+        METABASE_BASE_IMAGE: metabase/metabase:${METABASE_IMAGE_TAG}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ}
+      JAVA_TIMEZONE: ${JAVA_TIMEZONE}
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: ${POSTGRES_DB}
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+      MB_SITE_NAME: ${MB_SITE_NAME}
+      MB_ENCRYPTION_SECRET_KEY: ${MB_ENCRYPTION_SECRET_KEY}
+      MB_HTTP_CHANNEL_HOST_STRATEGY: ${MB_HTTP_CHANNEL_HOST_STRATEGY}
+      MB_PLUGINS_DIR: /plugins
+      MB_ENABLE_AI: "true"
+      MB_LLM_ENABLED: "true"
+      MB_LLM_PROVIDER: anthropic
+      MB_LLM_BASE_URL: http://litellm:4000
+      MB_LLM_API_KEY: ${LITELLM_MASTER_KEY}
+    ports:
+      - ${METABASE_PORT}:3000
+    volumes:
+      - /dev/urandom:/dev/random:ro
+      - metabase_plugins:/plugins
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null || exit 1
+      interval: 20s
+      timeout: 5s
+      retries: 15
+      start_period: 120s
+    networks:
+      - metabase_local_ai
+    logging:
+      driver: local
+
+volumes:
+  metabase_db_data:
+    name: ${COMPOSE_PROJECT_NAME}_metabase_db_data
+  metabase_plugins:
+    name: ${COMPOSE_PROJECT_NAME}_metabase_plugins
+
+networks:
+  metabase_local_ai:
+    name: ${COMPOSE_PROJECT_NAME}_network
+    driver: bridge
